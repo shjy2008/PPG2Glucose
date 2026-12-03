@@ -32,7 +32,9 @@ if sys.platform == 'darwin':
         pass
 
 import numpy as np
+import pandas as pd
 from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import QuantileTransformer
 
 _TABULAR_DIR = Path(__file__).resolve().parent
@@ -122,6 +124,7 @@ class TabMRegressor(BaseEstimator, RegressorMixin):
         d_embedding: int = 16,
         device: str = 'auto',
         random_state: int = 42,
+        row_groups: Optional[pd.Series] = None,
     ) -> None:
         self.arch_type = arch_type
         self.k = k
@@ -141,6 +144,7 @@ class TabMRegressor(BaseEstimator, RegressorMixin):
         self.d_embedding = d_embedding
         self.device = device
         self.random_state = random_state
+        self.row_groups = row_groups
 
     def _make_loss(self):
         import torch.nn.functional as F
@@ -211,12 +215,28 @@ class TabMRegressor(BaseEstimator, RegressorMixin):
         n_samples, n_features = X_np.shape
 
         # Inner train/val split strictly within this training fold for early stopping.
-        rng = np.random.RandomState(seed)
-        perm = rng.permutation(n_samples)
-        n_val = max(4, int(round(n_samples * float(self.val_fraction))))
-        n_val = min(n_val, max(1, n_samples // 3))
-        val_idx = perm[:n_val]
-        tr_idx = perm[n_val:]
+        # Use subject-wise splitting when subject groups are available to prevent
+        # within-fold subject leakage on multi-recording datasets (VitalDB, MUST).
+        tr_idx = val_idx = None
+        if self.row_groups is not None and hasattr(X, 'index'):
+            fold_groups_s = self.row_groups.reindex(X.index)
+            if not fold_groups_s.isna().any():
+                fold_groups = fold_groups_s.to_numpy()
+                if len(np.unique(fold_groups)) >= 3:
+                    splitter = GroupShuffleSplit(
+                        n_splits=1,
+                        test_size=float(self.val_fraction),
+                        random_state=seed,
+                    )
+                    tr_idx, val_idx = next(splitter.split(X_np, y_np, groups=fold_groups))
+
+        if tr_idx is None or val_idx is None:
+            rng = np.random.RandomState(seed)
+            perm = rng.permutation(n_samples)
+            n_val = max(4, int(round(n_samples * float(self.val_fraction))))
+            n_val = min(n_val, max(1, n_samples // 3))
+            val_idx = perm[:n_val]
+            tr_idx = perm[n_val:]
 
         X_tr_raw, y_tr_raw = X_np[tr_idx], y_np[tr_idx]
         X_va_raw, y_va_raw = X_np[val_idx], y_np[val_idx]
@@ -375,6 +395,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-epochs', type=int, default=None, help='Max epochs per fold')
     p.add_argument('--patience', type=int, default=None, help='Early-stopping patience (epochs)')
     p.add_argument('--no-ple', action='store_true', help='Disable PiecewiseLinearEmbeddings')
+    p.add_argument(
+        '--random-inner-val',
+        action='store_true',
+        help='Disable subject-aware inner validation (for ablating inner-val subject leakage)',
+    )
     return p
 
 
@@ -382,12 +407,19 @@ def load_params(dataset: str, path: Optional[str] = None) -> dict:
     return common.load_json_params(dataset, DEFAULT_PARAMS, DATASET_PARAMS, path)
 
 
-def build_model(seed: int, params: Optional[dict] = None, *, device: str = 'auto') -> TabMRegressor:
+def build_model(
+    seed: int,
+    params: Optional[dict] = None,
+    *,
+    device: str = 'auto',
+    row_groups: Optional[pd.Series] = None,
+) -> TabMRegressor:
     model_params = dict(DEFAULT_PARAMS if params is None else params)
     resolved_device = common.resolve_device(model_params.pop('device', device))
     return TabMRegressor(
         device=resolved_device,
         random_state=seed,
+        row_groups=row_groups,
         **model_params,
     )
 
@@ -413,15 +445,24 @@ def main() -> None:
     if args.no_ple:
         params['use_ple'] = False
 
+    row_groups = None
+    if data.groups is not None and not args.random_inner_val:
+        mask = data.y.notna().to_numpy()
+        cleaned_groups = np.asarray(data.groups)[mask]
+        # Only useful when subjects have repeated recordings (e.g. VitalDB, MUST).
+        if len(np.unique(cleaned_groups)) < len(cleaned_groups):
+            row_groups = pd.Series(cleaned_groups, index=np.arange(len(cleaned_groups)))
+
+    inner_val_mode = 'subject-aware' if row_groups is not None else 'random'
     resolved_device = common.resolve_device(args.device)
-    print(f'TabM config: device={resolved_device}, params={params}')
+    print(f'TabM config: device={resolved_device}, inner_val={inner_val_mode}, params={params}')
 
     common.run_tabular_cv(
         data,
-        lambda seed: build_model(seed, params, device=resolved_device),
+        lambda seed: build_model(seed, params, device=resolved_device, row_groups=row_groups),
         model_name='tabm',
         args=args,
-        extra_meta={'device': resolved_device, 'params': params},
+        extra_meta={'device': resolved_device, 'inner_val': inner_val_mode, 'params': params},
     )
 
 

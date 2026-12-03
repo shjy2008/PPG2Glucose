@@ -29,6 +29,7 @@ if sys.platform == 'darwin':
         pass
 
 import numpy as np
+import pandas as pd
 
 _TABULAR_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _TABULAR_DIR.parents[1]
@@ -87,6 +88,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help='Optional path to save OOD metrics as JSON',
     )
+    p.add_argument(
+        '--loss',
+        default=None,
+        help='Optional loss override (catboost: MAE/RMSE; tabm: huber/l1/mse)',
+    )
+    p.add_argument('--estimators', type=int, default=None, help='Override n_estimators (tabicl/tabpfn)')
+    p.add_argument('--arch-type', default=None, help='Override TabM arch_type (tabm/tabm-mini/plain)')
+    p.add_argument('--k', type=int, default=None, help='Override TabM ensemble heads k')
+    p.add_argument('--no-ple', action='store_true', help='Disable PLE in TabM')
     return p
 
 
@@ -99,7 +109,7 @@ def _load_xy(dataset: str, *, only_basic: bool, refresh_cache: bool):
         ppg_seconds=ppg_seconds,
         refresh_cache=refresh_cache,
     )
-    X, y, _ = data_loader.split(ds)
+    X, y, _, groups = data_loader.split(ds, return_groups=True)
     allowed = set(basic_feature_keys(dataset))
     if only_basic:
         cols = [k for k in basic_feature_keys(dataset) if k in X.columns]
@@ -113,33 +123,70 @@ def _load_xy(dataset: str, *, only_basic: bool, refresh_cache: bool):
         ]
         if extra:
             X = X.drop(columns=extra)
-    return X, y
+    return X, y, groups
 
 
-def _build_factory(model_name: str, train_dataset: str, params_path: str | None, device: str):
+def _build_factory(
+    model_name: str,
+    train_dataset: str,
+    params_path: str | None,
+    device: str,
+    args: argparse.Namespace,
+    row_groups: pd.Series | None = None,
+):
     if model_name == 'catboost':
         import train_catboost
+        from catboost import CatBoostRegressor
+        from config import catboost_kwargs
 
         params = train_catboost.load_params(train_dataset, params_path)
-        return lambda seed: train_catboost.build_model(seed, params), params
+        loss_fn = (args.loss or 'MAE').upper()
+
+        def make_cb(seed):
+            return CatBoostRegressor(
+                loss_function=loss_fn,
+                random_seed=seed,
+                verbose=False,
+                **params,
+                **catboost_kwargs(),
+            )
+
+        return make_cb, {**params, 'loss_function': loss_fn}
 
     if model_name == 'tabicl':
         import train_tabicl
 
         params = train_tabicl.load_params(train_dataset, params_path)
+        if args.estimators is not None:
+            params['n_estimators'] = args.estimators
         return lambda seed: train_tabicl.build_model(seed, params, device=device), params
 
     if model_name == 'tabpfn':
         import train_tabpfn
 
         params = train_tabpfn.load_params(train_dataset, params_path)
+        if args.estimators is not None:
+            params['n_estimators'] = args.estimators
         return lambda seed: train_tabpfn.build_model(seed, params, device=device), params
 
     if model_name == 'tabm':
         import train_tabm
 
         params = train_tabm.load_params(train_dataset, params_path)
-        return lambda seed: train_tabm.build_model(seed, params, device=device), params
+        if args.loss is not None:
+            params['loss'] = args.loss
+        if args.arch_type is not None:
+            params['arch_type'] = args.arch_type
+        if args.k is not None:
+            params['k'] = args.k
+        if args.no_ple:
+            params['use_ple'] = False
+        return (
+            lambda seed: train_tabm.build_model(
+                seed, params, device=device, row_groups=row_groups
+            ),
+            params,
+        )
 
     raise ValueError(f'Unknown model: {model_name}')
 
@@ -149,12 +196,12 @@ def main() -> None:
     resolved_device = common.resolve_device(args.device)
     seeds = common.parse_seeds(args.seeds) or tuple(DEFAULT_SEEDS)
 
-    X_train, y_train = _load_xy(
+    X_train, y_train, train_groups = _load_xy(
         args.train_dataset,
         only_basic=args.only_basic,
         refresh_cache=args.refresh_cache,
     )
-    X_test, y_test = _load_xy(
+    X_test, y_test, _ = _load_xy(
         args.test_dataset,
         only_basic=args.only_basic,
         refresh_cache=args.refresh_cache,
@@ -166,17 +213,32 @@ def main() -> None:
             f'No shared features between {args.train_dataset} and {args.test_dataset}'
         )
     X_train, X_test = X_train[cols], X_test[cols]
+    train_mask = y_train.notna().to_numpy()
     X_train, y_train = utils._prepare_xy(X_train, y_train)
     X_test, y_test = utils._prepare_xy(X_test, y_test)
     X_train, X_test, _ = utils._impute_features(X_train, X_test)
+
+    row_groups = None
+    if train_groups is not None:
+        cleaned = np.asarray(train_groups)[train_mask]
+        if len(np.unique(cleaned)) < len(cleaned):
+            row_groups = pd.Series(cleaned, index=X_train.index)
 
     print(
         f'OOD {args.train_dataset} ({len(y_train)}) -> {args.test_dataset} ({len(y_test)}) | '
         f'shared features={len(cols)}, model={args.model}, device={resolved_device}, '
         f'seeds={list(seeds)}'
+        + (f', inner_val={"subject-aware" if row_groups is not None else "random"}' if args.model == "tabm" else '')
     )
 
-    factory, params = _build_factory(args.model, args.train_dataset, args.params, resolved_device)
+    factory, params = _build_factory(
+        args.model,
+        args.train_dataset,
+        args.params,
+        resolved_device,
+        args,
+        row_groups=row_groups,
+    )
     preds = []
     for seed in seeds:
         model = factory(seed)
