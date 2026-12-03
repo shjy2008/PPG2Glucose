@@ -19,11 +19,13 @@ from pathlib import Path
 from typing import Optional
 
 if sys.platform == 'darwin':
-    # Avoid macOS OpenMP/MKL runtime collisions between scikit-learn/scipy and PyTorch.
-    os.environ.setdefault('OMP_NUM_THREADS', '1')
-    os.environ.setdefault('MKL_NUM_THREADS', '1')
-    os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+    # Pre-import torch before sklearn/scipy so PyTorch initializes OpenMP cleanly
+    # with full CPU threads instead of segfaulting against sklearn's libomp.
     os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
+    try:
+        import torch as _torch  # noqa: F401
+    except ImportError:
+        pass
 
 _TABULAR_DIR = Path(__file__).resolve().parent
 if str(_TABULAR_DIR) not in sys.path:

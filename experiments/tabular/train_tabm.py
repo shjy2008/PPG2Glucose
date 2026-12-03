@@ -18,15 +18,18 @@ import argparse
 import copy
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
 if sys.platform == 'darwin':
-    # Avoid macOS OpenMP/MKL runtime collisions between scikit-learn/scipy and PyTorch.
-    os.environ.setdefault('OMP_NUM_THREADS', '1')
-    os.environ.setdefault('MKL_NUM_THREADS', '1')
-    os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+    # Pre-import torch before sklearn/scipy so PyTorch initializes OpenMP cleanly
+    # with full CPU threads instead of segfaulting against sklearn's libomp.
     os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
+    try:
+        import torch as _torch  # noqa: F401
+    except ImportError:
+        pass
 
 import numpy as np
 from sklearn.base import BaseEstimator, RegressorMixin
@@ -80,7 +83,8 @@ DATASET_PARAMS = {
         'n_blocks': 3,
         'd_block': 256,
         'dropout': 0.15,
-        'batch_size': 128,
+        'batch_size': 256,
+        'patience': 12,
         'n_bins': 48,
     },
     'Hb_PPG': {
@@ -277,8 +281,10 @@ class TabMRegressor(BaseEstimator, RegressorMixin):
         best_val = float('inf')
         best_state = copy.deepcopy(self._model.state_dict())
         stale = 0
+        slow_fold = False
 
-        for _epoch in range(int(self.max_epochs)):
+        for epoch in range(1, int(self.max_epochs) + 1):
+            t_ep = time.perf_counter()
             self._model.train()
             for xb, yb in loader:
                 xb = xb.to(self._device)
@@ -303,8 +309,20 @@ class TabMRegressor(BaseEstimator, RegressorMixin):
                 stale = 0
             else:
                 stale += 1
-                if stale >= int(self.patience):
-                    break
+
+            ep_dt = time.perf_counter() - t_ep
+            if epoch == 1 and ep_dt >= 0.5:
+                slow_fold = True
+            if slow_fold and (epoch == 1 or epoch % 5 == 0 or stale >= int(self.patience)):
+                print(
+                    f'    [TabM] ep {epoch}/{int(self.max_epochs)} '
+                    f'val={val_loss:.4f} best={best_val:.4f} '
+                    f'stale={stale}/{int(self.patience)} ({ep_dt:.1f}s/ep)',
+                    flush=True,
+                )
+
+            if stale >= int(self.patience):
+                break
 
         self._model.load_state_dict(best_state)
         self._model.eval()
@@ -353,7 +371,9 @@ def build_parser() -> argparse.ArgumentParser:
         help='Per-fold feature preprocessing (default: quantile)',
     )
     p.add_argument('--k', type=int, default=None, help='Ensemble head count k (default: 32)')
+    p.add_argument('--batch-size', type=int, default=None, help='Training mini-batch size')
     p.add_argument('--max-epochs', type=int, default=None, help='Max epochs per fold')
+    p.add_argument('--patience', type=int, default=None, help='Early-stopping patience (epochs)')
     p.add_argument('--no-ple', action='store_true', help='Disable PiecewiseLinearEmbeddings')
     return p
 
@@ -384,8 +404,12 @@ def main() -> None:
         params['preprocess'] = args.preprocess
     if args.k is not None:
         params['k'] = args.k
+    if args.batch_size is not None:
+        params['batch_size'] = args.batch_size
     if args.max_epochs is not None:
         params['max_epochs'] = args.max_epochs
+    if args.patience is not None:
+        params['patience'] = args.patience
     if args.no_ple:
         params['use_ple'] = False
 
