@@ -1,0 +1,4 @@
+# Optional isolated dependencies if probing forecasting TSFM hidden states.
+# Recommend using a separate venv/conda env to avoid transformers/torch conflicts.
+# timesfm
+# transformers>=4.45

@@ -44,3 +44,7 @@ TinyML_code/
 /CBHFF/README.md
 
 .mplconfig/
+
+# experimental model caches
+experiments/ts_encoders/cache/
+experiments/ts_forecasters/cache/

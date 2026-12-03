@@ -1,0 +1,44 @@
+Group,No.,Feature Name,Code Name,Description
+g1 distribution,1,length,g1_ppg_length,signal length (sample count)
+g1 distribution,2,mean,g1_ppg_mean,mean of the PPG signal
+g1 distribution,3,median,g1_ppg_median,median of the PPG signal
+g1 distribution,4,std,g1_ppg_std,standard deviation
+g1 distribution,5,range,g1_ppg_range,peak-to-peak difference
+g1 distribution,6,interquartile range,g1_ppg_iqr,25%-75% range
+g1 distribution,7,coefficient of variation,g1_ppg_cv,std/mean
+g1 distribution,8,rms (root mean square),g1_ppg_rms,sqrt(mean(signal^2))
+g1 distribution,9,absolute mean,g1_ppg_abs_mean,mean of the absolute value
+g1 distribution,10,skewness,g1_ppg_skew,how asymmetric the waveform is
+g1 distribution,11,kurtosis,g1_ppg_kurtosis,how sharp the peak is
+g1 distribution,12,mean crossing count,g1_ppg_mean_crossing_count,how many times cross the mean
+g2 derivative,13,diff1_mean,g2_ppg_diff1_mean,mean absolute first derivative
+g2 derivative,14,diff1_std,g2_ppg_diff1_std,standard deviation of first derivative
+g2 derivative,15,diff2_mean,g2_ppg_diff2_mean,mean absolute second derivative
+g2 derivative,16,diff2_std,g2_ppg_diff2_std,standard deviation of second derivative
+g3 pulse,17,peak count,g3_ppg_peak_count,number of pulse peaks
+g3 pulse,18,beat density,g3_ppg_beat_density,peak_count / signal_length
+g3 pulse,19,mean IBI (inter-beat interval),g3_ppg_ibi_mean,average interval between peaks
+g3 pulse,20,std IBI,g3_ppg_ibi_std,standard deviation of beat intervals
+g3 pulse,21,rms IBI differences,g3_ppg_ibi_rmssd,how much the IBI changes over time (RMSSD)
+g3 pulse,22,peak amplitude mean,g3_ppg_peak_amp_mean,how high the peaks are
+g3 pulse,23,peak amplitude std,g3_ppg_peak_amp_std,standard deviation of peak amplitudes
+g3 pulse,24,peak amplitude coefficient of variation,g3_ppg_peak_amp_cv,variability of peak amplitudes
+g3 pulse,25,max slope,g3_ppg_max_slope,how sharp the steepest part is
+g3 pulse,26,mean rise slope,g3_ppg_mean_rise_slope,average steepness of rise slope
+g3 pulse,27,perfusion index,g3_ppg_perfusion_index,pulse strength relative to baseline (AC std / DC)
+g4 frequency,28,dominant frequency,g4_ppg_dominant_frequency,PPG pulse frequency
+g4 frequency,29,spectral entropy,g4_ppg_spectral_entropy,how noisy the PPG spectrum is
+g4 frequency,30,band power low,g4_ppg_band_power_low,strength in low frequency range
+g4 frequency,31,band power mid,g4_ppg_band_power_mid,strength in middle frequency range
+g4 frequency,32,band power high,g4_ppg_band_power_high,strength in high frequency range
+g4 frequency,33,signal-to-noise ratio,g4_ppg_snr,useful signal strength vs noise
+g5 periodic,34,auto-correlation peak time interval,g5_ppg_autocorr_peak_lag,how long a pulse cycle takes (lag)
+g5 periodic,35,auto-correlation peak value,g5_ppg_autocorr_peak_val,how consistent the pulses are
+g5 periodic,36,heart rate BPM (beat per minute),g5_ppg_heart_rate_bpm,estimated heart rate from PPG
+g6 segment,37,half mean diff,g6_ppg_half_mean_diff,mean(second half) - mean(first half)
+g6 segment,38,half std ratio,g6_ppg_half_std_ratio,std(second half) / std(first half)
+g6 segment,39,edge mean diff,g6_ppg_edge_mean_diff,mean(end) - mean(start) of signal
+demo,,age,age,subject age (years)
+demo,,weight,weight,subject weight
+demo,,bmi,bmi,body mass index
+demo,,height,height,subject height (not used on MUST glucose model)

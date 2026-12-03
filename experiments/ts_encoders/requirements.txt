@@ -1,0 +1,6 @@
+# Isolated dependencies for experiments/ts_encoders/.
+# Recommend installing into a dedicated venv/conda env separate from tabicl/tabpfn.
+# Uncomment the encoder(s) you plan to run:
+# momentfm
+# git+https://github.com/vfeofanov/mantis.git
+# PaPaGei: clone https://github.com/Nokia-Bell-Labs/papagei-foundation-model

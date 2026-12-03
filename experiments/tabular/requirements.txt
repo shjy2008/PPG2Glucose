@@ -1,0 +1,7 @@
+# Isolated dependencies for experiments/tabular/ (TabICL, TabPFN, TabM).
+# Tip: On macOS x86_64 where max torch is 2.2.2, keep numpy<2 (e.g. conda env AIML402).
+# On Linux CUDA GPU servers (e.g. NVIDIA L4), standard PyTorch 2.x + CUDA works cleanly.
+tabicl
+tabpfn
+tabm
+rtdl-num-embeddings

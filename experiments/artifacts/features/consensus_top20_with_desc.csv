@@ -1,0 +1,21 @@
+#,Code Name,Feature Name,Group,IPS,MUST,VitalDB,Avg,Description
+1,age,age,demo,1,2,1,1.33,subject age (years)
+2,weight,weight,demo,10,4,8,7.33,subject weight
+3,g3_ppg_mean_rise_slope,mean rise slope,g3 pulse,5,14,15,11.33,average steepness of rise slope
+4,g4_ppg_spectral_entropy,spectral entropy,g4 frequency,6,23,7,12.00,how noisy the PPG spectrum is
+5,g2_ppg_diff2_mean,diff2_mean,g2 derivative,3,12,23,12.67,mean absolute second derivative
+6,g3_ppg_ibi_mean,mean IBI (inter-beat interval),g3 pulse,28,8,3,13.00,average interval between peaks
+7,g3_ppg_ibi_std,std IBI,g3 pulse,9,11,21,13.67,standard deviation of beat intervals
+8,g2_ppg_diff2_std,diff2_std,g2 derivative,2,29,11,14.00,standard deviation of second derivative
+9,g3_ppg_peak_amp_mean,peak amplitude mean,g3 pulse,15,7,20,14.00,how high the peaks are
+10,g1_ppg_mean,mean,g1 distribution,12,20,13,15.00,mean of the PPG signal
+11,g4_ppg_dominant_frequency,dominant frequency,g4 frequency,23,13,10,15.33,PPG pulse frequency
+12,g3_ppg_ibi_rmssd,rms IBI differences,g3 pulse,17,15,16,16.00,how much the IBI changes over time (RMSSD)
+13,g1_ppg_abs_mean,absolute mean,g1 distribution,11,26,14,17.00,mean of the absolute value
+14,g4_ppg_band_power_low,band power low,g4 frequency,21,1,29,17.00,strength in low frequency range
+15,g5_ppg_heart_rate_bpm,heart rate BPM (beat per minute),g5 periodic,36,6,9,17.00,estimated heart rate from PPG
+16,g5_ppg_autocorr_peak_val,auto-correlation peak value,g5 periodic,7,30,22,19.67,how consistent the pulses are
+17,g6_ppg_edge_mean_diff,edge mean diff,g6 segment,35,5,19,19.67,mean(end) - mean(start) of signal
+18,g5_ppg_autocorr_peak_lag,auto-correlation peak time interval,g5 periodic,40,10,12,20.67,how long a pulse cycle takes (lag)
+19,g1_ppg_mean_crossing_count,mean crossing count,g1 distribution,25,3,35,21.00,how many times cross the mean
+20,g1_ppg_rms,rms (root mean square),g1 distribution,18,19,26,21.00,sqrt(mean(signal^2))
