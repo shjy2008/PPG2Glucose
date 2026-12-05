@@ -267,7 +267,12 @@ def _load_cache(
     emb_cols = [f'emb_{i}' for i in range(embs.shape[1])]
     demo_names = list(meta.get('demo_names') or [f'demo_{i}' for i in range(demos.shape[1])])
     if demos.ndim == 2 and demos.shape[1] != len(demo_names):
-        demo_names = [f'demo_{i}' for i in range(demos.shape[1])]
+        from config import ATTACH_DEMO_KEYS
+        if demos.shape[1] == len(ATTACH_DEMO_KEYS) and all(k in ATTACH_DEMO_KEYS for k in demo_names):
+            full_demo_df = pd.DataFrame(demos, columns=list(ATTACH_DEMO_KEYS))
+            demos = full_demo_df[demo_names].to_numpy(dtype=np.float64)
+        else:
+            demo_names = [f'demo_{i}' for i in range(demos.shape[1])]
 
     parts = []
     if 'emb' in features_mode:
