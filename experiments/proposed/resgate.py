@@ -181,11 +181,15 @@ class _OODConfidenceGate:
         self._sc = StandardScaler()
         Z = self._sc.fit_transform(self._imp.fit_transform(X_clean))
 
-        k = min(self.subspace_k, Z.shape[1], max(1, Z.shape[0] - 1))
-        cov = (Z.T @ Z) / max(1, Z.shape[0] - 1)
+        # Shrinkage-regularized covariance + sample-size-capped PCA subspace so Mahalanobis
+        # distance never overfits small cohorts (e.g. MUST N=53, IPS N=201).
+        n_tr = Z.shape[0]
+        k = min(self.subspace_k, Z.shape[1], max(1, n_tr // 15))
+        cov = (Z.T @ Z) / max(1, n_tr - 1)
+        cov = cov + 0.1 * np.eye(Z.shape[1], dtype=np.float64)
         vals, vecs = np.linalg.eigh(cov)
         order = np.argsort(vals)[::-1][:k]
-        top_vals = np.maximum(vals[order], 1e-3)
+        top_vals = np.maximum(vals[order], 0.1)
         self._whiten = vecs[:, order] / np.sqrt(top_vals)[None, :]
 
         d_rms, d_maha = self._distances(Z)
