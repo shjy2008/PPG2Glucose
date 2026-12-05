@@ -18,6 +18,7 @@ batch stats) against:
   - uda_coral              : Offline transductive CORAL (Sun et al., AAAI 2016)
   - uda_target_quantile    : Offline transductive marginal quantile alignment (CDF match)
   - v3_papagei_linear/log  : Single-sample online PhysioResGate v3 (PaPaGei-SQI)
+  - v3_moment_linear/log   : Single-sample online PhysioResGate v3 (MOMENT-small, 0% VitalDB overlap)
   - v3_dual_linear/log     : Single-sample online PhysioResGate v3 (PaPaGei-SQI + MOMENT)
 """
 
@@ -141,15 +142,19 @@ def eval_pair(
 
     Ep_tr = _load_backbone_embs(src_b, 'papagei', use_sqi=True)
     Ep_te = _load_backbone_embs(tgt_b, 'papagei', use_sqi=True)
+    Em_tr = _load_backbone_embs(src_b, 'moment', use_sqi=True)
+    Em_te = _load_backbone_embs(tgt_b, 'moment', use_sqi=True)
     Ed_tr = _load_backbone_embs(src_b, 'dual', use_sqi=True)
     Ed_te = _load_backbone_embs(tgt_b, 'dual', use_sqi=True)
 
     # Quantify directional shift (RMS-Z median)
     _, Hz = _impute_and_scale(H_tr, H_te)
     _, Ez = _impute_and_scale(Ep_tr, Ep_te)
+    _, Mz = _impute_and_scale(Em_tr, Em_te)
     shift_info = {
         'hc_rmsz_med': round(float(np.median(np.sqrt(np.mean(Hz ** 2, axis=1)))), 2),
         'fm_rmsz_med': round(float(np.median(np.sqrt(np.mean(Ez ** 2, axis=1)))), 2),
+        'moment_rmsz_med': round(float(np.median(np.sqrt(np.mean(Mz ** 2, axis=1)))), 2),
         'n_train': len(y_tr),
         'n_test': len(y_te),
         'n_shared_hc': len(shared_hc),
@@ -184,10 +189,12 @@ def eval_pair(
         preds[name] = np.mean(np.column_stack(sp), axis=1)
         diags[name] = {'deploy': deploy}
 
-    # Single-sample online PhysioResGate v3 models (PaPaGei & Dual; linear & log)
+    # Single-sample online PhysioResGate v3 models (PaPaGei, MOMENT 0%-overlap, & Dual; linear & log)
     v3_variants = [
         ('v3_papagei_linear', Ep_tr, Ep_te, 'linear'),
         ('v3_papagei_log', Ep_tr, Ep_te, 'log'),
+        ('v3_moment_linear', Em_tr, Em_te, 'linear'),
+        ('v3_moment_log', Em_tr, Em_te, 'log'),
         ('v3_dual_linear', Ed_tr, Ed_te, 'linear'),
         ('v3_dual_log', Ed_tr, Ed_te, 'log'),
     ]
