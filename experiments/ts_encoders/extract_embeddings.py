@@ -12,18 +12,27 @@ Physiological windowing:
   encoded per chunk, and mean-pooled back to one embedding per recording.
 
 Supported encoders:
-  - ``papagei`` : Nokia Bell Labs PaPaGei-S (ResNet1DMoE, 512-dim, 10s @ 125 Hz;
-                  NOTE: self-supervised pretrained on VitalDB/MIMIC/MESA ->
-                  IPS & MUST are completely unseen cohorts; VitalDB has
-                  unsupervised in-domain overlap without glucose labels!)
-  - ``moment``  : CMU MOMENT-1 bidirectional masked transformer (512 steps)
-  - ``mantis``  : Mantis-8M contrastive time-series encoder (512 steps)
+  - ``papagei``  : Nokia Bell Labs PaPaGei-S (ResNet1DMoE, 512-dim, 10s @ 125 Hz;
+                   NOTE: self-supervised pretrained on VitalDB/MIMIC/MESA ->
+                   IPS & MUST are completely unseen cohorts; VitalDB has
+                   unsupervised in-domain overlap without glucose labels!)
+  - ``moment``   : CMU MOMENT-1 bidirectional masked transformer (512 steps)
+  - ``mantis``   : Mantis-8M contrastive time-series encoder (512 steps)
+  - ``chronos3`` : Amazon Chronos-3 encoder-only patch TSFM (default: chronos-3-mini,
+                   512-dim; frozen context-patch pooling for linear/nonlinear probing)
+  - ``timesfm3`` : Google TimesFM-3.0 multivariate patch TSFM (330M, 1280-dim;
+                   pre-head StackedMixingTransformer hidden states)
+  - ``timestral``: Mistral AI Timestral patch TSFM (default: Timestral-28M, 384-dim;
+                   pre-head encoder/decoder transformer hidden states)
 
 Examples (run from code/):
   python experiments/ts_encoders/extract_embeddings.py --encoder papagei --dataset IPS
   python experiments/ts_encoders/extract_embeddings.py --encoder papagei --dataset MUST
   python experiments/ts_encoders/extract_embeddings.py --encoder papagei --dataset vitaldb
   python experiments/ts_encoders/extract_embeddings.py --encoder moment  --dataset IPS
+  python experiments/ts_encoders/extract_embeddings.py --encoder chronos3 --dataset IPS
+  python experiments/ts_encoders/extract_embeddings.py --encoder timesfm3 --dataset IPS
+  python experiments/ts_encoders/extract_embeddings.py --encoder timestral --dataset IPS
 """
 
 from __future__ import annotations
@@ -74,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         '--encoder',
-        choices=('papagei', 'moment', 'mantis'),
+        choices=('papagei', 'moment', 'mantis', 'chronos3', 'timesfm3', 'timestral'),
         required=True,
         help='Pretrained encoder backbone',
     )
@@ -105,6 +114,24 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=True,
         help='Apply PaPaGei-S 0.5-12 Hz Chebyshev-II bandpass + 50ms smoothing (default: on)',
+    )
+    p.add_argument(
+        '--chronos-pool',
+        choices=('ctx_mean', 'all_mean', 'reg'),
+        default='ctx_mean',
+        help='Chronos-3 token pooling strategy: ctx_mean (context patches), all_mean, or reg ([REG] token)',
+    )
+    p.add_argument(
+        '--chronos-chunk-len',
+        type=int,
+        default=512,
+        help='Samples per chunk for Chronos-3 / TimesFM-3 / Timestral (default: 512 = 51.2 Hz for 10s chunks)',
+    )
+    p.add_argument(
+        '--tsfm-pool',
+        choices=('ctx_mean', 'last', 'dec'),
+        default='ctx_mean',
+        help='Hidden-state pooling for TimesFM-3 / Timestral: ctx_mean (default), last (final context patch), or dec (Timestral forecast token)',
     )
     p.add_argument(
         '--out',
@@ -348,6 +375,322 @@ def _extract_mantis(
     return np.concatenate(channel_embs, axis=1)
 
 
+def _ensure_chronos3_compat() -> None:
+    """Minimal compat shim so chronos-forecasting>=3.0 runs on torch 2.2 / transformers 4.x (e.g. macOS x86_64).
+
+    Completely a no-op on modern Linux GPU stacks (torch>=2.7, transformers>=5.0).
+    """
+    import contextlib
+    import types
+    import torch
+    import transformers
+    import transformers.utils.generic as _tug
+
+    if hasattr(torch, 'compiler') and not hasattr(torch.compiler, 'is_compiling'):
+        torch.compiler.is_compiling = lambda: False  # type: ignore[attr-defined]
+    if not hasattr(torch, 'OutOfMemoryError'):
+        torch.OutOfMemoryError = getattr(torch.cuda, 'OutOfMemoryError', RuntimeError)  # type: ignore[attr-defined]
+    if not hasattr(transformers, 'initialization'):
+        _init = types.ModuleType('transformers.initialization')
+        _init.normal_ = lambda t, mean=0.0, std=1.0: torch.nn.init.normal_(t, mean=mean, std=std)  # type: ignore[attr-defined]
+        _init.zeros_ = lambda t: torch.nn.init.zeros_(t)  # type: ignore[attr-defined]
+        _init.ones_ = lambda t: torch.nn.init.ones_(t)  # type: ignore[attr-defined]
+        _init.copy_ = lambda t, v: t.copy_(v.to(device=t.device, dtype=t.dtype))  # type: ignore[attr-defined]
+        transformers.initialization = _init  # type: ignore[attr-defined]
+        sys.modules['transformers.initialization'] = _init
+    if not hasattr(_tug, 'maybe_autocast'):
+        @contextlib.contextmanager
+        def _maybe_autocast(device_type='cuda', dtype=None, enabled=True, cache_enabled=None):
+            if not enabled or device_type == 'mps':
+                yield
+            else:
+                with torch.autocast(
+                    device_type=device_type,
+                    dtype=dtype,
+                    enabled=enabled,
+                    cache_enabled=cache_enabled,
+                ):
+                    yield
+
+        _tug.maybe_autocast = _maybe_autocast  # type: ignore[attr-defined]
+
+
+def _extract_chronos3(
+    chunks_mcl: np.ndarray,
+    *,
+    checkpoint: str,
+    batch_size: int,
+    device: str,
+    pool: str = 'ctx_mean',
+) -> np.ndarray:
+    _ensure_chronos3_compat()
+    try:
+        import torch
+        import transformers
+        from packaging import version
+        from chronos import Chronos3Pipeline
+    except ImportError as exc:
+        raise SystemExit(
+            'chronos-forecasting>=3.0 is not installed. Install with:\n'
+            '  pip install "chronos-forecasting>=3.0"  # or --no-deps on macOS x86_64'
+        ) from exc
+
+    load_kwargs: dict = {'device_map': device}
+    if version.parse(transformers.__version__) < version.parse('5.0.0'):
+        load_kwargs['torch_dtype'] = torch.float32
+    pipeline = Chronos3Pipeline.from_pretrained(checkpoint, **load_kwargs)
+    model = pipeline.model
+    model.eval()
+
+    if pool == 'reg' and not model.chronos_config.use_reg_token:
+        raise ValueError(f'Checkpoint {checkpoint} has use_reg_token=False; cannot use --chronos-pool reg.')
+
+    n_channels = chunks_mcl.shape[1]
+    per_ch_embs = []
+    with torch.inference_mode():
+        for ch in range(n_channels):
+            x_ch = chunks_mcl[:, ch, :]  # (M, L)
+            embs_list = []
+            total = len(x_ch)
+            for start in range(0, total, batch_size):
+                batch = torch.from_numpy(x_ch[start : start + batch_size]).to(
+                    device=model.device, dtype=torch.float32
+                )
+                # group_ids=None -> singleton_groups=True (zero cross-sample leakage & faster)
+                hidden_states, embedding = model.encode(context=batch, group_ids=None)
+                # Strip any prepended no-text/frame prefix tokens -> [context_patches, ([REG]), future_patch]
+                series_h = hidden_states[:, -embedding.inputs_embeds.shape[1] :, :]
+                n_ctx = embedding.patched_context_mask.shape[1]
+                if pool == 'ctx_mean':
+                    mask = embedding.patched_context_mask.to(series_h.dtype).unsqueeze(-1)
+                    emb = (series_h[:, :n_ctx, :] * mask).sum(dim=1) / mask.sum(dim=1).clamp_min(1.0)
+                elif pool == 'reg':
+                    emb = series_h[:, n_ctx, :]
+                elif pool == 'all_mean':
+                    emb = series_h.mean(dim=1)
+                else:
+                    raise ValueError(f'Unknown Chronos-3 pool mode: {pool}')
+                embs_list.append(emb.float().detach().cpu().numpy().astype(np.float32))
+                if total >= 500 and ((start // batch_size) % 20 == 0):
+                    print(f'  Chronos-3 progress: {min(start + batch_size, total)}/{total} chunks', flush=True)
+            per_ch_embs.append(np.concatenate(embs_list, axis=0))
+    return np.concatenate(per_ch_embs, axis=1)
+
+
+def _ensure_torch_rmsnorm_compat() -> None:
+    """Provide PyTorch 2.4+ nn.RMSNorm on older torch (e.g. macOS x86_64 torch 2.2.2)."""
+    import torch
+    from torch import nn
+
+    if hasattr(nn, 'RMSNorm'):
+        return
+
+    class _CompatRMSNorm(nn.Module):
+        def __init__(
+            self,
+            normalized_shape,
+            eps: float | None = None,
+            elementwise_affine: bool = True,
+            device=None,
+            dtype=None,
+        ) -> None:
+            super().__init__()
+            if isinstance(normalized_shape, int):
+                normalized_shape = (normalized_shape,)
+            self.normalized_shape = tuple(normalized_shape)
+            self.eps = eps
+            self.elementwise_affine = elementwise_affine
+            if elementwise_affine:
+                self.weight = nn.Parameter(
+                    torch.ones(self.normalized_shape, device=device, dtype=dtype)
+                )
+            else:
+                self.register_parameter('weight', None)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            eps = torch.finfo(x.dtype).eps if self.eps is None else self.eps
+            dims = tuple(range(-len(self.normalized_shape), 0))
+            xf = x.float()
+            out = (xf * torch.rsqrt(xf.pow(2).mean(dims, keepdim=True) + eps)).to(x.dtype)
+            return out * self.weight if self.weight is not None else out
+
+    nn.RMSNorm = _CompatRMSNorm  # type: ignore[attr-defined]
+
+
+def _extract_timesfm3(
+    chunks_mcl: np.ndarray,
+    *,
+    checkpoint: str,
+    batch_size: int,
+    device: str,
+    pool: str = 'ctx_mean',
+) -> np.ndarray:
+    _ensure_torch_rmsnorm_compat()
+    try:
+        import torch
+        from timesfm3.torch.model import TimesFM3Torch
+    except ImportError as exc:
+        raise SystemExit(
+            'timesfm>=3.0 is not installed. Install with:\n'
+            '  pip install "timesfm>=3.0"  # or --no-deps on macOS x86_64'
+        ) from exc
+
+    if pool not in ('ctx_mean', 'last'):
+        raise ValueError(f'TimesFM-3 supports --tsfm-pool ctx_mean or last, got {pool!r}')
+
+    model = TimesFM3Torch.from_pretrained(checkpoint)
+    model.to(device)
+    model.eval()
+    patch_len = int(model.input_patch_len)
+
+    n_channels = chunks_mcl.shape[1]
+    per_ch_embs = []
+    with torch.inference_mode():
+        for ch in range(n_channels):
+            x_ch = chunks_mcl[:, ch, :]  # (M, L)
+            seq_len = x_ch.shape[1]
+            rem = seq_len % patch_len
+            pad_left = (patch_len - rem) if rem else 0
+            n_patches = (seq_len + pad_left) // patch_len
+
+            embs_list = []
+            total = len(x_ch)
+            for start in range(0, total, batch_size):
+                batch_np = x_ch[start : start + batch_size]
+                batch = torch.from_numpy(batch_np).to(device=device, dtype=torch.float32)
+                bsz = batch.shape[0]
+                if pad_left > 0:
+                    pad_vals = torch.zeros((bsz, pad_left), device=device, dtype=torch.float32)
+                    batch = torch.cat([pad_vals, batch], dim=1)
+                    mask_1d = torch.cat(
+                        [
+                            torch.ones((bsz, pad_left), device=device, dtype=torch.bool),
+                            torch.zeros((bsz, seq_len), device=device, dtype=torch.bool),
+                        ],
+                        dim=1,
+                    )
+                else:
+                    mask_1d = torch.zeros((bsz, seq_len), device=device, dtype=torch.bool)
+
+                values = batch.view(bsz, 1, n_patches, patch_len)
+                masks = mask_1d.view(bsz, 1, n_patches, patch_len)
+                patch_is_target = torch.ones((bsz, 1, n_patches), device=device, dtype=torch.bool)
+
+                _, transformer_input, transformer_patch_mask, _, _ = model._preprocess(
+                    values, masks, patch_is_target
+                )
+                effective_patch_mask = torch.cumprod(transformer_patch_mask.int(), dim=2).bool()
+                transformer_output, _, _ = model.transformer_stack(
+                    transformer_input, effective_patch_mask
+                )
+                h = transformer_output[:, 0, :, :]  # (B, n_patches, d_model)
+                if pool == 'ctx_mean':
+                    valid = (~effective_patch_mask[:, 0, :]).to(h.dtype).unsqueeze(-1)
+                    emb = (h * valid).sum(dim=1) / valid.sum(dim=1).clamp_min(1.0)
+                else:
+                    emb = h[:, -1, :]
+                embs_list.append(emb.float().detach().cpu().numpy().astype(np.float32))
+                if total >= 500 and ((start // batch_size) % 10 == 0):
+                    print(f'  TimesFM-3 progress: {min(start + batch_size, total)}/{total} chunks', flush=True)
+            per_ch_embs.append(np.concatenate(embs_list, axis=0))
+    return np.concatenate(per_ch_embs, axis=1)
+
+
+def _extract_timestral(
+    chunks_mcl: np.ndarray,
+    *,
+    checkpoint: str,
+    batch_size: int,
+    device: str,
+    pool: str = 'ctx_mean',
+) -> np.ndarray:
+    try:
+        import torch
+        from timestral.layers import TwoStreamMask
+        from timestral.loading import load_model
+        from timestral.masks import (
+            build_forecast_positions,
+            build_forecast_time_mask,
+            build_two_stream_variate_mask,
+            compute_enc_key_validity,
+            group_first_observed_patch,
+        )
+    except ImportError as exc:
+        raise SystemExit(
+            'timestral is not installed. Install with:\n'
+            '  pip install git+https://github.com/mistralai/timestral.git  # or --no-deps on macOS x86_64'
+        ) from exc
+
+    model = load_model(checkpoint, device=device, dtype=torch.float32)
+    model.eval()
+    c = model.config
+    ps = int(c.patch_size)
+
+    n_channels = chunks_mcl.shape[1]
+    per_ch_embs = []
+    with torch.inference_mode():
+        for ch in range(n_channels):
+            x_ch = chunks_mcl[:, ch, :]  # (M, L)
+            seq_len = x_ch.shape[1]
+            rem = seq_len % ps
+            pad_left = (ps - rem) if rem else 0
+            ll = (seq_len + pad_left) // ps
+            h_patches = 1
+
+            embs_list = []
+            total = len(x_ch)
+            for start in range(0, total, batch_size):
+                batch_np = x_ch[start : start + batch_size]
+                batch = torch.from_numpy(batch_np).to(device=device, dtype=torch.float32)
+                rows = batch.shape[0]
+                if pad_left > 0:
+                    batch = torch.cat(
+                        [torch.zeros((rows, pad_left), device=device, dtype=torch.float32), batch],
+                        dim=1,
+                    )
+                    observed = torch.cat(
+                        [
+                            torch.zeros((rows, pad_left), device=device, dtype=torch.bool),
+                            torch.ones((rows, seq_len), device=device, dtype=torch.bool),
+                        ],
+                        dim=1,
+                    )
+                else:
+                    observed = torch.ones((rows, seq_len), device=device, dtype=torch.bool)
+
+                group_ids = torch.arange(rows, device=device, dtype=torch.long)
+                scaled, _, _ = model.scale(batch, observed)
+                x_enc = model.representation(scaled, observed)
+                x_dec = model.representation.forecast_tokens(rows, h_patches)
+
+                obs_per_patch = observed.unflatten(-1, (ll, ps)).any(dim=-1)
+                key_valid = compute_enc_key_validity(obs_per_patch, c.attend_missing_patches)
+                time_mask = build_forecast_time_mask(ll, h_patches, key_valid, batch.device)
+                variate_mask = build_two_stream_variate_mask(group_ids, key_valid, h_patches)
+                unique_ids, inverse = torch.unique(group_ids, return_inverse=True)
+                first_obs = group_first_observed_patch(obs_per_patch, inverse, unique_ids.numel())[inverse]
+                positions = build_forecast_positions(ll, h_patches, first_obs)
+
+                x_all = torch.cat([x_enc, x_dec], dim=1)
+                mask = TwoStreamMask(mask=time_mask, enc_len=ll) if c.split_context_horizon_attn else time_mask
+                hidden = model.transformer(x_all, mask, variate_mask, positions)  # (B, ll + 1, d_model)
+
+                if pool == 'ctx_mean':
+                    valid = obs_per_patch.to(hidden.dtype).unsqueeze(-1)
+                    emb = (hidden[:, :ll, :] * valid).sum(dim=1) / valid.sum(dim=1).clamp_min(1.0)
+                elif pool == 'last':
+                    emb = hidden[:, ll - 1, :]
+                elif pool == 'dec':
+                    emb = hidden[:, ll, :]
+                else:
+                    raise ValueError(f'Unknown Timestral pool mode: {pool}')
+                embs_list.append(emb.float().detach().cpu().numpy().astype(np.float32))
+                if total >= 500 and ((start // batch_size) % 20 == 0):
+                    print(f'  Timestral progress: {min(start + batch_size, total)}/{total} chunks', flush=True)
+            per_ch_embs.append(np.concatenate(embs_list, axis=0))
+    return np.concatenate(per_ch_embs, axis=1)
+
+
 def main() -> None:
     t0 = time.perf_counter()
     args = build_parser().parse_args()
@@ -362,6 +705,9 @@ def main() -> None:
         'papagei': str(DEFAULT_PAPAGEI_WEIGHTS),
         'moment': 'AutonLab/MOMENT-1-small',
         'mantis': 'paris-noah/Mantis-8M',
+        'chronos3': 'amazon/chronos-3-mini',
+        'timesfm3': 'google/timesfm-3.0-pytorch',
+        'timestral': 'mistralai/Timestral-28M',
     }
     checkpoint = args.checkpoint or default_ckpts[args.encoder]
 
@@ -420,10 +766,14 @@ def main() -> None:
         embs = _pool_by_owner(chunk_embs, owner_idx, n_samples)
         aux_pooled = _pool_by_owner(chunk_aux, owner_idx, n_samples)
     else:
-        # MOMENT / Mantis native sequence length = 512.
-        chunk_len = 512
+        # MOMENT / Mantis native sequence length = 512; TSFMs configurable (default 512).
+        chunk_len = (
+            int(args.chronos_chunk_len)
+            if args.encoder in ('chronos3', 'timesfm3', 'timestral')
+            else 512
+        )
         if args.chunk_seconds > 0:
-            target_fs = chunk_len / float(args.chunk_seconds)  # 51.2 Hz for 10s chunks
+            target_fs = chunk_len / float(args.chunk_seconds)  # 51.2 Hz for 10s chunks @ 512
             chunks_mcl, owner_idx = _prepare_chunked_segments(
                 signals_nct,
                 fs_orig=eff_fs,
@@ -432,7 +782,7 @@ def main() -> None:
                 apply_papagei_filter=False,
             )
         else:
-            # Squash entire recording to 512 points.
+            # Squash entire recording to chunk_len points.
             target_fs = chunk_len / (signals_nct.shape[-1] / eff_fs)
             res = np.zeros((n_samples, signals_nct.shape[1], chunk_len), dtype=np.float32)
             for i in range(n_samples):
@@ -444,7 +794,7 @@ def main() -> None:
             owner_idx = np.arange(n_samples, dtype=np.int64)
 
         print(
-            f'Running {args.encoder} ({checkpoint}) on {len(chunks_mcl)} x 512-step chunks '
+            f'Running {args.encoder} ({checkpoint}) on {len(chunks_mcl)} x {chunk_len}-step chunks '
             f'({len(chunks_mcl) / n_samples:.1f} chunks/rec), device={resolved_device}'
         )
         if args.encoder == 'moment':
@@ -453,6 +803,30 @@ def main() -> None:
                 checkpoint=checkpoint,
                 batch_size=args.batch_size,
                 device=resolved_device,
+            )
+        elif args.encoder == 'chronos3':
+            chunk_embs = _extract_chronos3(
+                chunks_mcl,
+                checkpoint=checkpoint,
+                batch_size=args.batch_size,
+                device=resolved_device,
+                pool=args.chronos_pool,
+            )
+        elif args.encoder == 'timesfm3':
+            chunk_embs = _extract_timesfm3(
+                chunks_mcl,
+                checkpoint=checkpoint,
+                batch_size=args.batch_size,
+                device=resolved_device,
+                pool=args.tsfm_pool,
+            )
+        elif args.encoder == 'timestral':
+            chunk_embs = _extract_timestral(
+                chunks_mcl,
+                checkpoint=checkpoint,
+                batch_size=args.batch_size,
+                device=resolved_device,
+                pool=args.tsfm_pool,
             )
         else:
             chunk_embs = _extract_mantis(
@@ -485,6 +859,10 @@ def main() -> None:
         'demo_names': list(basic_feature_keys(args.dataset)),
         'pretraining_overlap_warning': bool(args.encoder == 'papagei' and resolved_ds == 'vitaldb'),
     }
+    if args.encoder == 'chronos3':
+        meta['chronos_pool'] = args.chronos_pool
+    elif args.encoder in ('timesfm3', 'timestral'):
+        meta['tsfm_pool'] = args.tsfm_pool
     np.savez_compressed(
         out_path,
         embeddings=embs.astype(np.float32),
