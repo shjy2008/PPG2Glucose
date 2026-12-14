@@ -1,4 +1,4 @@
-"""Overnight Backbone-Agnostic PhysioResGate v3 Regression Sweep & Few-Shot Calibration.
+"""Backbone-Agnostic PhysioResGate v3 Regression Sweep & Few-Shot Calibration.
 
 Evaluates PhysioResGate v3 across ALL cached foundation backbones (single encoders
 and '+'-joined dual combinations) directly from ``experiments/ts_encoders/cache/<enc>_<ds>.npz``
@@ -389,7 +389,7 @@ def main() -> None:
     p.add_argument('--seeds', default=None)
     p.add_argument('--skip-lspo', action='store_true', default=False, help='Skip all 5x5 LSPO runs')
     p.add_argument('--skip-vitaldb-lspo', action='store_true', default=False, help='Skip VitalDB 5x5 LSPO only')
-    p.add_argument('--save-json', default='results/overnight_backbone_sweep.json')
+    p.add_argument('--save-json', default='results/resgate_v3_backbone_sweep.json')
     args = p.parse_args()
 
     t0 = time.perf_counter()
@@ -578,7 +578,7 @@ def main() -> None:
 
     # Print unified summary table
     print('\n' + '=' * 125)
-    print('OVERNIGHT BACKBONE-AGNOSTIC PHYSIORESGATE V3 SUMMARY (6-PAIR OOD + SHIFT DIAGNOSTICS)')
+    print('BACKBONE-AGNOSTIC PHYSIORESGATE V3 BENCHMARK SUMMARY (6-PAIR OOD + SHIFT DIAGNOSTICS)')
     print('=' * 125)
     hdr = (
         f'{"Model":26s} | {"V->IPS Shift":>12s} | {"6-Pair MAE":>10s} | {"6-Pair RMSE":>11s} | '
@@ -647,7 +647,7 @@ def main() -> None:
     out_p = Path(args.save_json)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(payload, indent=2, default=str))
-    print(f'\nSaved full overnight sweep to {out_p} in {time.perf_counter() - t0:.1f}s')
+    print(f'\nSaved full backbone sweep to {out_p} in {time.perf_counter() - t0:.1f}s')
 
 
 if __name__ == '__main__':

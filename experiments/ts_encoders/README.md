@@ -21,13 +21,15 @@ experiments/ts_encoders/
 │   ├── timesfm3.py          # Google TimesFM-3.0 (330M, 1280-d)
 │   └── timestral.py         # Mistral Timestral (28M, 384-d)
 ├── probe_embeddings.py      # Downstream Ridge / CatBoost / TabM / TabICL probe
-└── slurm/                   # Ready-to-submit Aoraki GPU cluster scripts
-    ├── prepare_assets.sh    # Optional login-node pre-fetch (repos, Zenodo weights, HF snapshots)
-    ├── slurm_chronos2.sh    # Priority 1a: Chronos-2
-    ├── slurm_mantisv2.sh    # Priority 1b: MantisV2
-    ├── slurm_ppg_fms.sh     # Priority 2 : Pulse-PPG + AnyPPG
-    ├── slurm_priority_all.sh# Combined one-shot job for all 4 priority models
-    └── _run_encoder_suite.sh# Shared extract + probe + summary runner
+└── slurm/                          # Ready-to-submit Aoraki GPU cluster scripts
+    ├── prepare_assets.sh           # Optional login-node pre-fetch (repos, Zenodo weights, HF snapshots)
+    ├── slurm_full_benchmark.sh     # End-to-end extraction, regression probes, and PhysioResGate v3 sweep
+    ├── slurm_scale_pooling_ablation.sh # Model-scale (156M/473M/115M) and [REG] token pooling ablation
+    ├── slurm_chronos2.sh           # Standalone: Chronos-2
+    ├── slurm_mantisv2.sh           # Standalone: MantisV2
+    ├── slurm_ppg_fms.sh            # Standalone: Pulse-PPG + AnyPPG
+    ├── slurm_priority_all.sh       # Combined job for the 4 priority models
+    └── _run_encoder_suite.sh       # Shared extract + probe + summary runner
 ```
 
 ## Supported Encoders
@@ -56,8 +58,9 @@ sbatch experiments/ts_encoders/slurm/slurm_chronos2.sh
 sbatch experiments/ts_encoders/slurm/slurm_mantisv2.sh
 sbatch experiments/ts_encoders/slurm/slurm_ppg_fms.sh
 
-# Option B: submit 1 combined job for all 4 priority models
-sbatch experiments/ts_encoders/slurm/slurm_priority_all.sh
+# Option C: full end-to-end regression benchmark + PhysioResGate v3 backbone sweep
+sbatch experiments/ts_encoders/slurm/slurm_full_benchmark.sh
+sbatch experiments/ts_encoders/slurm/slurm_scale_pooling_ablation.sh   # optional parallel ablation
 ```
 
 ## Single-Model CLI Usage (Local or Interactive GPU)

@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=ppg_overnight
+#SBATCH --job-name=ppg_full_bench
 #SBATCH --account=sheju99p
 #SBATCH --partition=aoraki_gpu
 #SBATCH --nodes=1
@@ -8,13 +8,13 @@
 #SBATCH --gpus-per-node=1
 #SBATCH --mem=32GB
 #SBATCH --time=08:00:00
-#SBATCH --output=ppg_overnight_%j.log
+#SBATCH --output=ppg_full_bench_%j.log
 
 # ==============================================================================
-# Full Overnight Pure-Regression Suite (PPG -> Blood Glucose mmol/L)
+# Full PPG-to-Glucose Foundation Model & PhysioResGate v3 Regression Benchmark
 #
 # Phase 1: Extract & probe ALL priority + comparison foundation models
-#          (auto-skips any already-cached .npz and .json files!):
+#          (auto-skips any already-cached .npz and .json files):
 #          chronos2, mantisv2, mantis, pulseppg, anyppg, papagei, moment
 #          (+ chronos3, timesfm3, timestral if not already cached on cluster)
 # Phase 2: Backbone-agnostic PhysioResGate v3 sweep across ALL cached single
@@ -24,7 +24,7 @@
 # Expected runtime: ~2.5 - 3.5 hours (8h limit gives >2x safety margin).
 #
 # Submit from Diabetes `code/` root:
-#   sbatch experiments/ts_encoders/slurm/slurm_overnight.sh
+#   sbatch experiments/ts_encoders/slurm/slurm_full_benchmark.sh
 # ==============================================================================
 
 set -eo pipefail
@@ -56,14 +56,14 @@ export OPENBLAS_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
 export MKL_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
 export PYTHONUNBUFFERED=1
 
-echo "==================== OVERNIGHT PHASE 1: EXTRACT + REGRESSION PROBES ===================="
+echo "==================== PHASE 1: EXTRACT + REGRESSION PROBES ===================="
 bash "${REPO_ROOT}/experiments/ts_encoders/slurm/_run_encoder_suite.sh" "${ENCODERS}" "${RUN_VITALDB_CV}"
 
 echo ""
-echo "==================== OVERNIGHT PHASE 2: PHYSIORESGATE V3 BACKBONE SWEEP ===================="
+echo "==================== PHASE 2: PHYSIORESGATE V3 BACKBONE SWEEP ===================="
 "${PYTHON_BIN}" -u experiments/proposed/run_backbone_sweep.py \
-    --save-json results/overnight_backbone_sweep.json
+    --save-json results/resgate_v3_backbone_sweep.json
 
 echo ""
-echo "========== ALL OVERNIGHT REGRESSION EXPERIMENTS COMPLETED =========="
+echo "========== FULL REGRESSION BENCHMARK COMPLETED =========="
 date

@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=ppg_scaling
+#SBATCH --job-name=ppg_scale_ablation
 #SBATCH --account=sheju99p
 #SBATCH --partition=aoraki_gpu
 #SBATCH --nodes=1
@@ -8,10 +8,10 @@
 #SBATCH --gpus-per-node=1
 #SBATCH --mem=32GB
 #SBATCH --time=03:00:00
-#SBATCH --output=ppg_scaling_%j.log
+#SBATCH --output=ppg_scale_ablation_%j.log
 
 # ==============================================================================
-# Optional Overnight Model-Scaling & Pooling Ablation (Pure Regression)
+# Model-Scaling & Token-Pooling Ablation (PPG -> Blood Glucose Regression)
 #
 # Tests whether larger backbones or [REG] token pooling break the PPG-BGL SNR ceiling:
 #   1. chronos3_small  (amazon/chronos-3-small, 156M, 768-d)
@@ -21,8 +21,8 @@
 #   5. chronos3_reg    (amazon/chronos-3-mini, 46M, --chronos-pool reg)
 #
 # Expected runtime: ~45 - 70 minutes on 1 GPU + 8 CPUs.
-# Submit in parallel with slurm_overnight.sh:
-#   sbatch experiments/ts_encoders/slurm/slurm_scaling.sh
+# Submit in parallel with slurm_full_benchmark.sh:
+#   sbatch experiments/ts_encoders/slurm/slurm_scale_pooling_ablation.sh
 # ==============================================================================
 
 set -eo pipefail
@@ -115,7 +115,7 @@ echo "==================== PHYSIORESGATE V3 ON SCALING VARIANTS ================
 "${PYTHON_BIN}" -u experiments/proposed/run_backbone_sweep.py \
     --backbones "chronos3_small,chronos3_base,moment_base,chronos2_reg,chronos3_reg" \
     --skip-vitaldb-lspo \
-    --save-json results/overnight_scaling_sweep.json
+    --save-json results/resgate_v3_scale_pooling_ablation.json
 
 echo "========== Scaling & Pooling Ablation Finished =========="
 date

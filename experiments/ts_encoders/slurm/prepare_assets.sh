@@ -72,6 +72,6 @@ for repo_id in (
     print(f"  Cached {repo_id} -> {path}")
 PY
 
-echo ">>> All assets ready! Recommended overnight submissions:"
-echo "  sbatch experiments/ts_encoders/slurm/slurm_overnight.sh"
-echo "  sbatch experiments/ts_encoders/slurm/slurm_scaling.sh   # optional parallel job"
+echo ">>> All assets ready! Recommended Slurm submissions:"
+echo "  sbatch experiments/ts_encoders/slurm/slurm_full_benchmark.sh"
+echo "  sbatch experiments/ts_encoders/slurm/slurm_scale_pooling_ablation.sh   # optional parallel ablation"
