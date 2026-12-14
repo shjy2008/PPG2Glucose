@@ -21,15 +21,17 @@ export HF_HOME="${HF_HOME:-/projects/sciences/computing/sheju99p/.cache/huggingf
 CACHE_DIR="${REPO_ROOT}/experiments/ts_encoders/cache"
 mkdir -p "${CACHE_DIR}/weights"
 
-echo ">>> [1/4] Ensuring Python packages (chronos-forecasting, mantis-tsfm, einops)..."
+echo ">>> [1/5] Ensuring Python packages (chronos-forecasting, mantis-tsfm, einops, momentfm)..."
 "${PYTHON_BIN}" -c "from chronos import Chronos2Pipeline" 2>/dev/null || \
     "${PYTHON_BIN}" -m pip install --no-deps "chronos-forecasting>=3.0.0"
 "${PYTHON_BIN}" -c "import einops" 2>/dev/null || \
     "${PYTHON_BIN}" -m pip install --no-deps einops
 "${PYTHON_BIN}" -c "from mantis.architecture import MantisV2" 2>/dev/null || \
     "${PYTHON_BIN}" -m pip install --no-deps "mantis-tsfm>=1.1.0"
+"${PYTHON_BIN}" -c "import momentfm" 2>/dev/null || \
+    "${PYTHON_BIN}" -m pip install --no-deps momentfm
 
-echo ">>> [2/4] Cloning Pulse-PPG & downloading Zenodo weights..."
+echo ">>> [2/5] Cloning Pulse-PPG & downloading Zenodo weights..."
 PULSEPPG_REPO="${CACHE_DIR}/pulseppg_repo"
 if [ ! -d "${PULSEPPG_REPO}" ]; then
     git clone --depth 1 https://github.com/maxxu05/pulseppg.git "${PULSEPPG_REPO}"
@@ -41,21 +43,35 @@ if ! find "${PULSEPPG_REPO}" -name "checkpoint_best.pkl" 2>/dev/null | grep -qv 
     rm -f "${CACHE_DIR}/pulseppg_model_weights.zip"
 fi
 
-echo ">>> [3/4] Cloning AnyPPG (includes bundled 16MB anyppg_ckpt.pth)..."
+echo ">>> [3/5] Cloning AnyPPG (includes bundled 16MB anyppg_ckpt.pth)..."
 ANYPPG_REPO="${CACHE_DIR}/anyppg_repo"
 if [ ! -d "${ANYPPG_REPO}" ]; then
     git clone --depth 1 https://github.com/PKUDigitalHealth/AnyPPG.git "${ANYPPG_REPO}"
 fi
 
-echo ">>> [4/4] Pre-caching HuggingFace snapshots (Chronos-2 & MantisV2) into ${HF_HOME}..."
+echo ">>> [4/5] Ensuring PaPaGei-S repo & Zenodo weights..."
+PAPAGEI_REPO="${CACHE_DIR}/papagei_repo"
+if [ ! -d "${PAPAGEI_REPO}" ]; then
+    git clone --depth 1 https://github.com/Nokia-Bell-Labs/papagei-foundation-model.git "${PAPAGEI_REPO}"
+fi
+if [ ! -f "${CACHE_DIR}/weights/papagei_s.pt" ]; then
+    curl -fL "https://zenodo.org/records/13983110/files/papagei_s.pt?download=1" \
+        -o "${CACHE_DIR}/weights/papagei_s.pt"
+fi
+
+echo ">>> [5/5] Pre-caching HuggingFace snapshots into ${HF_HOME}..."
 "${PYTHON_BIN}" - <<'PY'
 from huggingface_hub import snapshot_download
-for repo_id in ("amazon/chronos-2", "paris-noah/MantisV2"):
+for repo_id in (
+    "amazon/chronos-2",
+    "paris-noah/MantisV2",
+    "paris-noah/Mantis-8M",
+    "AutonLab/MOMENT-1-small",
+):
     path = snapshot_download(repo_id=repo_id)
     print(f"  Cached {repo_id} -> {path}")
 PY
 
-echo ">>> All assets ready! You can now submit Slurm jobs:"
-echo "  sbatch experiments/ts_encoders/slurm/slurm_chronos2.sh"
-echo "  sbatch experiments/ts_encoders/slurm/slurm_mantisv2.sh"
-echo "  sbatch experiments/ts_encoders/slurm/slurm_ppg_fms.sh"
+echo ">>> All assets ready! Recommended overnight submissions:"
+echo "  sbatch experiments/ts_encoders/slurm/slurm_overnight.sh"
+echo "  sbatch experiments/ts_encoders/slurm/slurm_scaling.sh   # optional parallel job"
