@@ -192,17 +192,26 @@ def pool_by_owner(chunk_embs: np.ndarray, owner_idx: np.ndarray, n_samples: int)
 def ensure_chronos_compat() -> None:
     """Minimal compat shim so chronos-forecasting>=3.0 runs on torch 2.2 / transformers 4.x.
 
-    Completely a no-op on modern Linux GPU stacks (torch>=2.7, transformers>=5.0).
+    Strictly a no-op on modern Linux GPU stacks (torch>=2.7, transformers>=5.0) so we
+    never shadow real submodules such as ``transformers.initialization`` under lazy loading.
     """
+    import importlib
     import torch
     import transformers
+    from packaging import version
+
+    if version.parse(transformers.__version__) >= version.parse('5.0.0'):
+        return
+
     import transformers.utils.generic as _tug
 
     if hasattr(torch, 'compiler') and not hasattr(torch.compiler, 'is_compiling'):
         torch.compiler.is_compiling = lambda: False  # type: ignore[attr-defined]
     if not hasattr(torch, 'OutOfMemoryError'):
         torch.OutOfMemoryError = getattr(torch.cuda, 'OutOfMemoryError', RuntimeError)  # type: ignore[attr-defined]
-    if not hasattr(transformers, 'initialization'):
+    try:
+        importlib.import_module('transformers.initialization')
+    except ImportError:
         _init = types.ModuleType('transformers.initialization')
         _init.normal_ = lambda t, mean=0.0, std=1.0: torch.nn.init.normal_(t, mean=mean, std=std)  # type: ignore[attr-defined]
         _init.zeros_ = lambda t: torch.nn.init.zeros_(t)  # type: ignore[attr-defined]

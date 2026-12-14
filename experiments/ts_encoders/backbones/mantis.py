@@ -41,7 +41,7 @@ def extract(
             _is_v1 = False
         except ImportError as exc:
             raise SystemExit(
-                'mantis-tsfm is not installed. Install without downgrading torch/numpy:\n'
+                f'Failed to import Mantis ({exc}). Install without downgrading torch/numpy:\n'
                 '  python -m pip install --no-deps mantis-tsfm einops'
             ) from exc
 

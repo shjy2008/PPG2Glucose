@@ -36,7 +36,7 @@ def extract(
         )
     except ImportError as exc:
         raise SystemExit(
-            'timestral is not installed. Install with:\n'
+            f'Failed to import Timestral ({exc}). Install with:\n'
             '  python -m pip install --no-deps git+https://github.com/mistralai/timestral.git'
         ) from exc
 

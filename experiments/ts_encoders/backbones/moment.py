@@ -29,7 +29,7 @@ def extract(
         from momentfm import MOMENTPipeline
     except ImportError as exc:
         raise SystemExit(
-            'momentfm is not installed. Install without downgrading torch/transformers:\n'
+            f'Failed to import MOMENT ({exc}). Install without downgrading torch/transformers:\n'
             '  python -m pip install --no-deps momentfm'
         ) from exc
 

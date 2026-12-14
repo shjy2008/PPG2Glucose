@@ -30,7 +30,7 @@ def extract(
         from timesfm3.torch.model import TimesFM3Torch
     except ImportError as exc:
         raise SystemExit(
-            'timesfm>=3.0 is not installed. Install with:\n'
+            f'Failed to import TimesFM-3 ({exc}). Install with:\n'
             '  python -m pip install --no-deps "timesfm>=3.0"'
         ) from exc
 

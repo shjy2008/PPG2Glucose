@@ -38,7 +38,7 @@ def extract(
         from mantis.architecture import MantisV2
     except ImportError as exc:
         raise SystemExit(
-            'mantis-tsfm>=1.1.0 (with MantisV2) is not installed. Install with:\n'
+            f'Failed to import MantisV2 ({exc}). Install with:\n'
             '  python -m pip install --no-deps "mantis-tsfm>=1.1.0" einops'
         ) from exc
 

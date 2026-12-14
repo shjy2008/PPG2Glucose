@@ -32,7 +32,7 @@ def extract(
         from chronos import Chronos3Pipeline
     except ImportError as exc:
         raise SystemExit(
-            'chronos-forecasting>=3.0 is not installed. Install with:\n'
+            f'Failed to import Chronos-3 ({exc}). Install with:\n'
             '  python -m pip install --no-deps "chronos-forecasting>=3.0"'
         ) from exc
 
