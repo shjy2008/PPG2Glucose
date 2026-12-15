@@ -25,6 +25,7 @@ experiments/ts_encoders/
     ├── prepare_assets.sh           # Optional login-node pre-fetch (repos, Zenodo weights, HF snapshots)
     ├── slurm_full_benchmark.sh     # End-to-end extraction, regression probes, and PhysioResGate v3 sweep
     ├── slurm_scale_pooling_ablation.sh # Model-scale (156M/473M/115M) and [REG] token pooling ablation
+    ├── slurm_gap_and_duals.sh      # MOMENT-large scaling, Chronos-3/scaling full VitalDB LSPO & zero-overlap Duals
     ├── slurm_chronos2.sh           # Standalone: Chronos-2
     ├── slurm_mantisv2.sh           # Standalone: MantisV2
     ├── slurm_ppg_fms.sh            # Standalone: Pulse-PPG + AnyPPG
